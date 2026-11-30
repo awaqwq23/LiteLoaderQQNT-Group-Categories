@@ -862,6 +862,7 @@ function initContactsIntegration() {
 
     const embedded = {
         useNativeTemporarily: false,
+        lastClickedTab: "", // "friend" | "group" | ""
         search: "",
         selectedCode: "",
         state: null,
@@ -874,35 +875,68 @@ function initContactsIntegration() {
 
     function isGroupTabActive(leftArea) {
         if (!leftArea) return false;
-        const headers = leftArea.querySelectorAll(
-            ".tab-header .tab-header-item, .tab-header [role='tab'], .tab-header > div, .q-tabs [role='tab'], [class*='tab-header'] > *"
-        );
-        for (const h of headers) {
-            if (h.closest(".qqgc-scope")) continue;
-            const text = (h.textContent || "").trim();
-            if (!text || (!text.includes("群聊") && !text.includes("好友"))) continue;
-            const cls = String(h.className || "");
-            const isActive =
-                /active|selected|current/i.test(cls) ||
-                h.getAttribute("aria-selected") === "true" ||
-                Boolean(h.querySelector("[class*='active'], [class*='selected']"));
-            if (isActive && text.includes("群聊")) return true;
-            if (isActive && text.includes("好友")) return false;
+
+        // 1. Inspect ONLY leaf tab items inside .tab-header (NEVER match parent wrappers containing BOTH 好友 and 群聊!)
+        const tabHeader = leftArea.querySelector(".tab-header, .q-tabs, [class*='tab-header']");
+        if (tabHeader) {
+            const candidates = tabHeader.querySelectorAll(".tab-header-item, [role='tab'], div, span, button");
+            let friendTab = null;
+            let groupTab = null;
+            for (const h of candidates) {
+                if (h.closest(".qqgc-scope")) continue;
+                const text = (h.textContent || "").trim();
+                if (!text || text.length > 12) continue;
+                const hasGroup = text.includes("群聊");
+                const hasFriend = text.includes("好友");
+                // Skip container elements that hold both tabs
+                if (hasGroup === hasFriend) continue;
+                const cls = String(h.className || "");
+                const isActive =
+                    /active|selected|current/i.test(cls) ||
+                    h.getAttribute("aria-selected") === "true" ||
+                    Boolean(h.querySelector("[class*='active'], [class*='selected']"));
+                if (hasFriend && !friendTab) friendTab = { el: h, isActive };
+                if (hasGroup && !groupTab) groupTab = { el: h, isActive };
+                if (isActive && hasFriend) return false;
+                if (isActive && hasGroup) return true;
+            }
+            // If neither exposed an explicit active class, check parent tab items for active class
+            if (friendTab && groupTab) {
+                const fParentActive = /active|selected|current/i.test(String(friendTab.el.parentElement?.className || ""));
+                const gParentActive = /active|selected|current/i.test(String(groupTab.el.parentElement?.className || ""));
+                if (fParentActive !== gParentActive) return gParentActive;
+            }
         }
-        // Fallback: inspect native .tab-content text (excluding our own injected panel)
+
+        // 2. Inspect ONLY currently visible (display !== "none") native panes inside .tab-content
+        //    (Our plugin hides native panes with visibility:hidden, NEVER display:none,
+        //     so QQNT's Vue v-show display:none reliably distinguishes active vs inactive panes!)
         const tabContent = leftArea.querySelector(".tab-content");
-        if (!tabContent) return false;
-        let nativeText = "";
-        for (const ch of Array.from(tabContent.children)) {
-            if (ch.classList?.contains("qqgc-scope")) continue;
-            nativeText += (ch.textContent || "").slice(0, 1200);
-            if (nativeText.length >= 1600) break;
+        if (tabContent) {
+            let visibleNativeText = "";
+            for (const ch of Array.from(tabContent.children)) {
+                if (ch.classList?.contains("qqgc-scope")) continue;
+                if (ch.style.display === "none") continue;
+                try {
+                    if (getComputedStyle(ch).display === "none") continue;
+                } catch { /* ignore */ }
+                visibleNativeText += (ch.textContent || "").slice(0, 1500);
+            }
+            if (visibleNativeText) {
+                if (
+                    visibleNativeText.includes("我创建的群聊") ||
+                    visibleNativeText.includes("我管理的群聊") ||
+                    visibleNativeText.includes("我加入的群聊")
+                ) {
+                    return true;
+                }
+                // Visible pane has friend content, NOT group sections -> definitely 好友 tab
+                return false;
+            }
         }
-        return (
-            nativeText.includes("我创建的群聊") ||
-            nativeText.includes("我管理的群聊") ||
-            nativeText.includes("我加入的群聊")
-        );
+
+        // 3. Final fallback: explicit last clicked tab (defaults to false so 好友 tab is never hijacked)
+        return embedded.lastClickedTab === "group";
     }
 
     function updateSelectedRowHighlight(groupCode) {
@@ -1259,6 +1293,7 @@ function initContactsIntegration() {
     let _rolesHarvested = false;
     let _mountTimer = null;
     let _tabObserver = null;
+    let _headerAttrObserver = null;
     let _observedNode = null;
     let _clickBoundNode = null;
 
@@ -1267,6 +1302,10 @@ function initContactsIntegration() {
             _tabObserver.disconnect();
             _tabObserver = null;
             _observedNode = null;
+        }
+        if (_headerAttrObserver) {
+            _headerAttrObserver.disconnect();
+            _headerAttrObserver = null;
         }
     }
 
@@ -1282,19 +1321,41 @@ function initContactsIntegration() {
         if (!leftArea) return;
         if (_clickBoundNode !== leftArea) {
             _clickBoundNode = leftArea;
-            // Tab switches (好友 <-> 群聊) may only toggle class attributes without childList mutations
+            // Track explicit tab clicks (好友 vs 群聊) and re-sync immediately
             leftArea.addEventListener("click", (e) => {
                 if (e.target.closest(".qqgc-scope")) return;
-                scheduleContactsMount(80);
+                const tabItem = e.target.closest(".tab-header-item, [role='tab'], .tab-header > div");
+                if (tabItem) {
+                    const txt = (tabItem.textContent || "").trim();
+                    const hasGroup = txt.includes("群聊");
+                    const hasFriend = txt.includes("好友");
+                    if (hasFriend && !hasGroup) embedded.lastClickedTab = "friend";
+                    else if (hasGroup && !hasFriend) embedded.lastClickedTab = "group";
+                }
+                scheduleContactsMount(40);
+                setTimeout(syncContactsMount, 140);
             });
         }
         if (_observedNode === leftArea) return;
         detachTabObserver();
         _observedNode = leftArea;
         _tabObserver = new MutationObserver(() => {
-            scheduleContactsMount(120);
+            scheduleContactsMount(100);
         });
         _tabObserver.observe(leftArea, { childList: true, subtree: true });
+
+        // Also observe class/aria-selected changes on the tiny .tab-header bar (2 items only, zero perf cost)
+        const tabHeader = leftArea.querySelector(".tab-header, .q-tabs, [class*='tab-header']");
+        if (tabHeader) {
+            _headerAttrObserver = new MutationObserver(() => {
+                scheduleContactsMount(40);
+            });
+            _headerAttrObserver.observe(tabHeader, {
+                attributes: true,
+                subtree: true,
+                attributeFilter: ["class", "aria-selected", "style"],
+            });
+        }
     }
 
     function ensureNativeBar() {

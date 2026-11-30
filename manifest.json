@@ -4,7 +4,7 @@
     "name": "群聊自定义分组",
     "slug": "qq_group_categories",
     "description": "像管理好友分组一样自由分类 QQ 群聊：自定义创建/改名/排序/删除分组，组内优先置顶群主（黄色称号）与管理员（蓝色称号）群聊，纯本地零风控",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "icon": "./icon.svg",
     "authors": [
         {
@@ -16,7 +16,7 @@
         "repo": "awaqwq23/LiteLoaderQQNT-Group-Categories",
         "branch": "main",
         "release": {
-            "tag": "v1.1.0",
+            "tag": "v1.1.1",
             "file": "qq_group_categories.zip"
         }
     },
