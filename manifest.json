@@ -1,0 +1,36 @@
+{
+    "manifest_version": 4,
+    "type": "extension",
+    "name": "群聊自定义分组",
+    "slug": "qq_group_categories",
+    "description": "像管理好友分组一样自由分类 QQ 群聊：自定义创建/改名/排序/删除分组，组内优先置顶群主（黄色称号）与管理员（蓝色称号）群聊，纯本地零风控",
+    "version": "1.0.0",
+    "icon": "./icon.svg",
+    "authors": [
+        {
+            "name": "awaqwq233",
+            "link": "https://github.com/awaqwq23"
+        }
+    ],
+    "repository": {
+        "repo": "awaqwq23/LiteLoaderQQNT-Group-Categories",
+        "branch": "main",
+        "release": {
+            "tag": "v1.0.0",
+            "file": "qq_group_categories.zip"
+        }
+    },
+    "platform": [
+        "win32",
+        "linux",
+        "darwin"
+    ],
+    "dependencies": [
+        "ipc_interceptor"
+    ],
+    "injects": {
+        "main": "./src/main/index.js",
+        "preload": "./src/preload/index.js",
+        "renderer": "./src/renderer/index.js"
+    }
+}

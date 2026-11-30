@@ -1,0 +1,558 @@
+/* QQ Group Categories Plugin - Harmonized with QQNT & Telegram Night/Day */
+
+.qqgc-scope {
+    --qqgc-bg: var(--tg-contact-list-item-bg-color, #ffffff);
+    --qqgc-surface: #f4f6f9;
+    --qqgc-hover: var(--tg-contact-list-item-hover-bg-color, #f1f3f6);
+    --qqgc-selected: var(--tg-contact-list-item-selected-bg-color, #419fd9);
+    --qqgc-border: #e5e8ec;
+    --qqgc-text: var(--tg-contact-list-item-unselected-title-font-color, #1a222d);
+    --qqgc-subtext: var(--tg-contact-list-item-unselected-summary-font-color, #707579);
+    --qqgc-accent: #40a7e3;
+    --qqgc-danger: #e05252;
+    --qqgc-owner-fg: #c87d00;
+    --qqgc-owner-bg: rgba(250, 173, 20, 0.16);
+    --qqgc-owner-bd: rgba(212, 136, 6, 0.36);
+    --qqgc-admin-fg: #168acd;
+    --qqgc-admin-bg: rgba(22, 138, 205, 0.14);
+    --qqgc-admin-bd: rgba(22, 138, 205, 0.32);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: var(--qqgc-text);
+    box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+    .qqgc-scope {
+        --qqgc-bg: var(--tg-contact-list-item-bg-color, #142438);
+        --qqgc-surface: #1b2f48;
+        --qqgc-hover: var(--tg-contact-list-item-hover-bg-color, #1c324d);
+        --qqgc-selected: var(--tg-contact-list-item-selected-bg-color, #275688);
+        --qqgc-border: #0b1626;
+        --qqgc-text: var(--tg-contact-list-item-unselected-title-font-color, #f2f6fb);
+        --qqgc-subtext: var(--tg-contact-list-item-unselected-summary-font-color, #82a1c2);
+        --qqgc-accent: #5288c1;
+        --qqgc-danger: #ec6b6b;
+        --qqgc-owner-fg: #f6c344;
+        --qqgc-owner-bg: rgba(246, 195, 68, 0.17);
+        --qqgc-owner-bd: rgba(246, 195, 68, 0.38);
+        --qqgc-admin-fg: #5eb5f7;
+        --qqgc-admin-bg: rgba(94, 181, 247, 0.17);
+        --qqgc-admin-bd: rgba(94, 181, 247, 0.38);
+    }
+}
+
+.qqgc-scope *, .qqgc-scope *::before, .qqgc-scope *::after {
+    box-sizing: border-box;
+}
+
+/* QQ-style Role Badges (群主 黄色 / 管理员 蓝色) */
+.qqgc-role-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+}
+
+.qqgc-role-badge.owner {
+    color: var(--qqgc-owner-fg);
+    background: var(--qqgc-owner-bg);
+    border: 1px solid var(--qqgc-owner-bd);
+}
+
+.qqgc-role-badge.admin {
+    color: var(--qqgc-admin-fg);
+    background: var(--qqgc-admin-bg);
+    border: 1px solid var(--qqgc-admin-bd);
+}
+
+/* Embedded Contacts -> 群聊 Panel */
+.qqgc-embedded-wrap {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 200px;
+    background: var(--qqgc-bg);
+    overflow: hidden;
+}
+
+.qqgc-embedded-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--qqgc-border);
+    flex-shrink: 0;
+}
+
+.qqgc-embedded-search {
+    padding: 6px 10px 4px;
+    flex-shrink: 0;
+}
+
+.qqgc-embedded-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 4px 16px;
+}
+
+.qqgc-cat-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--qqgc-text);
+    transition: background 0.12s;
+}
+
+.qqgc-cat-header:hover {
+    background: var(--qqgc-hover);
+}
+
+.qqgc-cat-header.drag-over {
+    outline: 1.5px dashed var(--qqgc-accent);
+    background: rgba(82, 136, 193, 0.2);
+}
+
+.qqgc-cat-arrow {
+    width: 14px;
+    text-align: center;
+    color: var(--qqgc-subtext);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.qqgc-cat-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.qqgc-cat-count {
+    font-size: 11.5px;
+    color: var(--qqgc-subtext);
+    font-weight: 400;
+    flex-shrink: 0;
+}
+
+.qqgc-cat-ops {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+}
+
+.qqgc-cat-header:hover .qqgc-cat-ops {
+    display: inline-flex;
+}
+
+.qqgc-icon-btn {
+    border: none;
+    background: transparent;
+    color: var(--qqgc-subtext);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    line-height: 1;
+}
+
+.qqgc-icon-btn:hover {
+    background: rgba(127, 145, 164, 0.22);
+    color: var(--qqgc-text);
+}
+
+.qqgc-icon-btn.danger:hover {
+    color: var(--qqgc-danger);
+}
+
+/* Group Row inside Contacts */
+.qqgc-group-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px 7px 18px;
+    border-radius: 8px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.12s;
+}
+
+.qqgc-group-row:hover {
+    background: var(--qqgc-hover);
+}
+
+.qqgc-group-row.selected {
+    background: var(--qqgc-selected);
+    color: #ffffff;
+}
+
+.qqgc-group-row.selected .qqgc-group-sub {
+    color: rgba(255, 255, 255, 0.78);
+}
+
+.qqgc-group-row.selected .qqgc-role-badge.owner {
+    color: #ffe07d;
+    background: rgba(255, 224, 125, 0.2);
+    border-color: rgba(255, 224, 125, 0.45);
+}
+
+.qqgc-group-row.selected .qqgc-role-badge.admin {
+    color: #cdeaff;
+    background: rgba(205, 234, 255, 0.2);
+    border-color: rgba(205, 234, 255, 0.45);
+}
+
+.qqgc-avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    overflow: hidden;
+    flex-shrink: 0;
+    background: var(--qqgc-accent);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.qqgc-avatar.sm {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+}
+
+.qqgc-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.qqgc-group-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.qqgc-group-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.qqgc-group-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 0 1 auto;
+}
+
+.qqgc-group-sub {
+    font-size: 11.5px;
+    color: var(--qqgc-subtext);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Native Mode Restore Floating Bar */
+.qqgc-native-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: var(--qqgc-surface);
+    border-bottom: 1px solid var(--qqgc-border);
+    font-size: 12px;
+}
+
+/* Context Menu */
+.qqgc-ctx-menu {
+    position: fixed;
+    z-index: 99999;
+    min-width: 175px;
+    background: var(--qqgc-bg);
+    border: 1px solid var(--qqgc-border);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.qqgc-ctx-title {
+    padding: 4px 8px;
+    font-size: 11px;
+    color: var(--qqgc-subtext);
+    font-weight: 600;
+}
+
+.qqgc-ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--qqgc-text);
+    border: none;
+    background: transparent;
+    text-align: left;
+    width: 100%;
+}
+
+.qqgc-ctx-item:hover {
+    background: var(--qqgc-hover);
+}
+
+.qqgc-ctx-sep {
+    height: 1px;
+    background: var(--qqgc-border);
+    margin: 3px 4px;
+}
+
+/* Shared Controls & Settings Layout */
+.qqgc-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--qqgc-border);
+    background: var(--qqgc-surface);
+    color: var(--qqgc-text);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.qqgc-btn:hover:not(:disabled) {
+    opacity: 0.9;
+}
+
+.qqgc-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.qqgc-btn.primary {
+    background: var(--qqgc-accent);
+    border-color: var(--qqgc-accent);
+    color: #ffffff;
+}
+
+.qqgc-btn.danger {
+    background: transparent;
+    border-color: var(--qqgc-danger);
+    color: var(--qqgc-danger);
+}
+
+.qqgc-btn.danger:hover:not(:disabled) {
+    background: var(--qqgc-danger);
+    color: #ffffff;
+}
+
+.qqgc-input, .qqgc-select {
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--qqgc-border);
+    background: var(--qqgc-bg);
+    color: var(--qqgc-text);
+    font-size: 12.5px;
+    font-family: inherit;
+    outline: none;
+}
+
+.qqgc-input:focus, .qqgc-select:focus {
+    border-color: var(--qqgc-accent);
+}
+
+.qqgc-settings-root {
+    padding: 8px 4px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.qqgc-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--qqgc-surface);
+    border: 1px solid var(--qqgc-border);
+}
+
+.qqgc-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 0.85fr) minmax(300px, 1.35fr);
+    gap: 12px;
+}
+
+@media (max-width: 720px) {
+    .qqgc-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.qqgc-card {
+    background: var(--qqgc-surface);
+    border: 1px solid var(--qqgc-border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.qqgc-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13.5px;
+}
+
+.qqgc-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.qqgc-scroll-box {
+    max-height: 400px;
+    overflow-y: auto;
+    border: 1px solid var(--qqgc-border);
+    border-radius: 8px;
+    background: var(--qqgc-bg);
+    padding: 4px;
+}
+
+.qqgc-cat-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    margin-bottom: 3px;
+}
+
+.qqgc-cat-card:hover {
+    background: var(--qqgc-hover);
+}
+
+.qqgc-cat-card.active {
+    background: var(--qqgc-selected);
+    color: #ffffff;
+}
+
+.qqgc-cat-card.active .qqgc-sub {
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.qqgc-sub {
+    font-size: 11.5px;
+    color: var(--qqgc-subtext);
+}
+
+.qqgc-filter-bar {
+    display: flex;
+    gap: 6px;
+}
+
+.qqgc-filter-btn {
+    flex: 1;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--qqgc-border);
+    background: var(--qqgc-bg);
+    color: var(--qqgc-subtext);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: center;
+}
+
+.qqgc-filter-btn.active {
+    background: var(--qqgc-accent);
+    border-color: var(--qqgc-accent);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.qqgc-pill {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--qqgc-surface);
+    color: var(--qqgc-subtext);
+    border: 1px solid var(--qqgc-border);
+}
+
+.qqgc-notice {
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--qqgc-accent);
+    background: var(--qqgc-surface);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.qqgc-notice.err {
+    border-color: var(--qqgc-danger);
+    color: var(--qqgc-danger);
+}
+
+.qqgc-modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.48);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100000;
+}
+
+.qqgc-modal {
+    width: min(400px, 90vw);
+    background: var(--qqgc-bg);
+    border: 1px solid var(--qqgc-border);
+    border-radius: 10px;
+    padding: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
