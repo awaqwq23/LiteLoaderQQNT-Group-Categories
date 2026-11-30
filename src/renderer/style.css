@@ -74,8 +74,11 @@
 
 /* Embedded Contacts -> 群聊 Panel */
 .qqgc-embedded-wrap {
+    position: relative;
+    z-index: 10;
     display: flex;
     flex-direction: column;
+    width: 100%;
     height: 100%;
     min-height: 200px;
     background: var(--qqgc-bg);
@@ -102,7 +105,18 @@
     padding: 4px 4px 16px;
 }
 
+.qqgc-cat-section {
+    border-radius: 8px;
+    transition: background 0.12s;
+}
+
+.qqgc-cat-section.drag-over {
+    outline: 1.5px dashed var(--qqgc-accent);
+    background: rgba(82, 136, 193, 0.14);
+}
+
 .qqgc-cat-header {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -110,10 +124,11 @@
     border-radius: 7px;
     cursor: pointer;
     user-select: none;
+    touch-action: none;
     font-size: 13px;
     font-weight: 600;
     color: var(--qqgc-text);
-    transition: background 0.12s;
+    transition: background 0.12s, opacity 0.12s;
 }
 
 .qqgc-cat-header:hover {
@@ -123,6 +138,55 @@
 .qqgc-cat-header.drag-over {
     outline: 1.5px dashed var(--qqgc-accent);
     background: rgba(82, 136, 193, 0.2);
+}
+
+.qqgc-cat-header.qqgc-dragging,
+.qqgc-cat-card.qqgc-dragging {
+    opacity: 0.42;
+    cursor: grabbing;
+}
+
+.qqgc-cat-header.qqgc-drop-before::before,
+.qqgc-cat-card.qqgc-drop-before::before {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: -1px;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--qqgc-accent);
+    pointer-events: none;
+}
+
+.qqgc-cat-header.qqgc-drop-after::after,
+.qqgc-cat-card.qqgc-drop-after::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: -1px;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--qqgc-accent);
+    pointer-events: none;
+}
+
+.qqgc-drag-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 100002;
+    pointer-events: none;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: var(--qqgc-accent);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+    white-space: nowrap;
+    will-change: transform;
 }
 
 .qqgc-cat-arrow {
@@ -164,10 +228,10 @@
     background: transparent;
     color: var(--qqgc-subtext);
     cursor: pointer;
-    padding: 2px 4px;
+    padding: 2px 5px;
     border-radius: 4px;
     font-size: 11.5px;
-    line-height: 1;
+    line-height: 1.2;
 }
 
 .qqgc-icon-btn:hover {
@@ -276,15 +340,20 @@
     white-space: nowrap;
 }
 
-/* Native Mode Restore Floating Bar */
+/* Native Mode Restore Bar (mounted OUTSIDE .tab-content so it can never be hidden!) */
 .qqgc-native-bar {
-    display: flex;
+    display: flex !important;
     align-items: center;
     justify-content: space-between;
-    padding: 5px 10px;
+    gap: 8px;
+    padding: 6px 10px;
     background: var(--qqgc-surface);
     border-bottom: 1px solid var(--qqgc-border);
     font-size: 12px;
+    flex-shrink: 0;
+    width: 100%;
+    position: relative;
+    z-index: 60;
 }
 
 /* Context Menu */
@@ -327,6 +396,10 @@
 
 .qqgc-ctx-item:hover {
     background: var(--qqgc-hover);
+}
+
+.qqgc-ctx-item.danger {
+    color: var(--qqgc-danger);
 }
 
 .qqgc-ctx-sep {
@@ -457,6 +530,7 @@
 }
 
 .qqgc-cat-card {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -464,6 +538,8 @@
     padding: 8px 10px;
     border-radius: 7px;
     cursor: pointer;
+    user-select: none;
+    touch-action: none;
     margin-bottom: 3px;
 }
 
@@ -478,6 +554,16 @@
 
 .qqgc-cat-card.active .qqgc-sub {
     color: rgba(255, 255, 255, 0.82);
+}
+
+.qqgc-cat-card.active .qqgc-icon-btn {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.qqgc-drag-hint {
+    font-size: 11px;
+    color: var(--qqgc-subtext);
+    padding: 0 2px;
 }
 
 .qqgc-sub {
@@ -528,6 +614,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
 }
 
 .qqgc-notice.err {
@@ -546,7 +633,7 @@
 }
 
 .qqgc-modal {
-    width: min(400px, 90vw);
+    width: min(420px, 90vw);
     background: var(--qqgc-bg);
     border: 1px solid var(--qqgc-border);
     border-radius: 10px;

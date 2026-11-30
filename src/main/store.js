@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const DEFAULT_CATEGORY_ID = "default";
 const DEFAULT_CATEGORY_NAME = "默认分组";
+const EXPORT_FORMAT = "qq_group_categories_v1";
 
 const ROLE_PRIORITY = {
     owner: 0,
@@ -16,6 +17,12 @@ function normalizeRole(role) {
     if (role === "owner" || role === 4 || role === "4") return "owner";
     if (role === "admin" || role === 3 || role === "3") return "admin";
     return "member";
+}
+
+function formatNowLocal() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function sortGroupsInCategory(groups) {
@@ -30,9 +37,23 @@ function sortGroupsInCategory(groups) {
     });
 }
 
+function parseVerifiedStoreJson(filePath) {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || typeof parsed.accounts !== "object") {
+        throw new Error("Invalid store structure");
+    }
+    return parsed;
+}
+
 class GroupCategoryStore {
     constructor(filePath) {
         this.filePath = filePath;
+        this.backupPath = filePath.replace(/\.json$/i, ".backup.json");
+        if (this.backupPath === this.filePath) {
+            this.backupPath = `${this.filePath}.backup.json`;
+        }
         this.data = this._load();
     }
 
@@ -48,35 +69,70 @@ class GroupCategoryStore {
         };
     }
 
-    _load() {
+    _hydrate(parsed) {
+        const def = this._defaultData();
+        return {
+            version: 1,
+            nextCatId: Math.max(1, Number(parsed.nextCatId) || 1),
+            settings: Object.assign(def.settings, parsed.settings || {}),
+            accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
+        };
+    }
+
+    _cleanupStrayTemps() {
+        const dir = path.dirname(this.filePath);
         try {
-            if (fs.existsSync(this.filePath)) {
-                const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf-8"));
-                if (parsed && typeof parsed === "object") {
-                    const def = this._defaultData();
-                    return {
-                        version: 1,
-                        nextCatId: Number(parsed.nextCatId) || 1,
-                        settings: Object.assign(def.settings, parsed.settings || {}),
-                        accounts: parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
-                    };
+            if (!fs.existsSync(dir)) return;
+            for (const f of fs.readdirSync(dir)) {
+                if (f.endsWith(".tmp") || f.endsWith(".corrupt")) {
+                    try { fs.unlinkSync(path.join(dir, f)); } catch { /* ignore */ }
                 }
             }
+        } catch { /* ignore */ }
+    }
+
+    _load() {
+        this._cleanupStrayTemps();
+        try {
+            const parsed = parseVerifiedStoreJson(this.filePath);
+            if (parsed) {
+                return this._hydrate(parsed);
+            }
         } catch {
-            try {
-                if (fs.existsSync(this.filePath)) {
-                    fs.copyFileSync(this.filePath, this.filePath + ".corrupt");
-                }
-            } catch { /* ignore */ }
+            // Primary store unreadable/corrupt; fall through to verified backup recovery
         }
+
+        try {
+            const recovered = parseVerifiedStoreJson(this.backupPath);
+            if (recovered) {
+                const hydrated = this._hydrate(recovered);
+                this._writeVerifiedFile(this.filePath, hydrated);
+                return hydrated;
+            }
+        } catch { /* ignore */ }
+
         return this._defaultData();
     }
 
-    _save() {
-        fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-        const tmp = this.filePath + ".tmp";
-        fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), "utf-8");
-        fs.renameSync(tmp, this.filePath);
+    _writeVerifiedFile(targetPath, dataObj) {
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        const tmp = `${targetPath}.tmp`;
+        const serialized = JSON.stringify(dataObj, null, 2);
+        fs.writeFileSync(tmp, serialized, "utf-8");
+        // Verify written temp file is complete & parseable before replacing target
+        const check = parseVerifiedStoreJson(tmp);
+        if (!check) throw new Error("Write verification failed");
+        fs.renameSync(tmp, targetPath);
+    }
+
+    _save({ updateBackup = false } = {}) {
+        this._writeVerifiedFile(this.filePath, this.data);
+        if (updateBackup) {
+            try {
+                // Keep only the single latest verified recovery backup
+                this._writeVerifiedFile(this.backupPath, this.data);
+            } catch { /* ignore backup error if primary succeeded */ }
+        }
     }
 
     _ensureAccount(account) {
@@ -85,7 +141,7 @@ class GroupCategoryStore {
         if (!this.data.accounts[acc]) {
             this.data.accounts[acc] = {
                 categories: [{ id: DEFAULT_CATEGORY_ID, name: DEFAULT_CATEGORY_NAME, collapsed: false }],
-                assignments: {}, // { [groupCode]: categoryId }
+                assignments: {}, // { [groupCode]: categoryId } (long-term persistent user mapping)
                 groups: {}, // { [groupCode]: { groupCode, name, remark, memberCount, role, isTop } }
                 updatedAt: "",
             };
@@ -115,21 +171,33 @@ class GroupCategoryStore {
         return this.getSettings();
     }
 
-    syncGroups(account, groupList) {
+    /**
+     * Sync QQ group metadata into local store.
+     * IMPORTANT:
+     * - User assignments (`bucket.assignments`) are NEVER deleted during group syncs,
+     *   so partial `onGroupListUpdate` events or temporary disconnects can NEVER reset custom categories!
+     * - When `replaceSnapshot` is false (default, passive incremental events), groups are merged into `bucket.groups`.
+     * - When `replaceSnapshot` is true (explicit full fetch), `bucket.groups` is updated to the latest full list,
+     *   while historical `bucket.assignments` remain preserved on disk.
+     */
+    syncGroups(account, groupList, { replaceSnapshot = false } = {}) {
         const bucket = this._ensureAccount(account);
-        if (!Array.isArray(groupList)) return this.getViewModel(account);
+        if (!Array.isArray(groupList) || groupList.length === 0) {
+            return this.getViewModel(account);
+        }
 
-        const nextGroups = {};
+        const validCatIds = new Set(bucket.categories.map((c) => c.id));
+        const incoming = {};
         for (const raw of groupList) {
             const code = String(raw?.groupCode || "").trim();
             if (!/^[0-9]+$/.test(code)) continue;
             const prev = bucket.groups[code];
-            // Preserve stronger detected role if a partial update only had "member"
+            // Preserve stronger detected role if a partial update only had unknown/member
             let role = normalizeRole(raw?.role);
             if (role === "member" && raw?.roleUnknown && prev?.role) {
                 role = normalizeRole(prev.role);
             }
-            nextGroups[code] = {
+            incoming[code] = {
                 groupCode: code,
                 name: String(raw?.name || prev?.name || code),
                 remark: String(raw?.remark ?? prev?.remark ?? ""),
@@ -137,23 +205,22 @@ class GroupCategoryStore {
                 role,
                 isTop: Boolean(raw?.isTop ?? prev?.isTop ?? false),
             };
-            // Ensure assigned category still exists, otherwise default
+
+            // Only assign to default if unassigned or pointing to a deleted category
             const assigned = bucket.assignments[code];
-            if (!assigned || !bucket.categories.some((c) => c.id === assigned)) {
+            if (!assigned || !validCatIds.has(assigned)) {
                 bucket.assignments[code] = DEFAULT_CATEGORY_ID;
             }
         }
 
-        // Only replace groups map if we received a non-empty snapshot; merge if partial
-        if (Object.keys(nextGroups).length > 0) {
-            bucket.groups = nextGroups;
-            // Clean up assignments for groups no longer joined
-            for (const code of Object.keys(bucket.assignments)) {
-                if (!nextGroups[code]) delete bucket.assignments[code];
+        const incomingCount = Object.keys(incoming).length;
+        if (incomingCount > 0) {
+            if (replaceSnapshot) {
+                bucket.groups = incoming;
+            } else {
+                bucket.groups = { ...bucket.groups, ...incoming };
             }
-            const d = new Date();
-            const pad = (n) => String(n).padStart(2, "0");
-            bucket.updatedAt = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            bucket.updatedAt = formatNowLocal();
             this._save();
         }
         return this.getViewModel(account);
@@ -191,7 +258,7 @@ class GroupCategoryStore {
             collapsed: false,
         };
         bucket.categories.push(cat);
-        this._save();
+        this._save({ updateBackup: true });
         return cat;
     }
 
@@ -206,7 +273,7 @@ class GroupCategoryStore {
             throw new Error("已存在同名分组。");
         }
         target.name = trimmed;
-        this._save();
+        this._save({ updateBackup: true });
         return target;
     }
 
@@ -227,7 +294,7 @@ class GroupCategoryStore {
             }
         }
         bucket.categories.splice(idx, 1);
-        this._save();
+        this._save({ updateBackup: true });
         return { movedBack };
     }
 
@@ -242,7 +309,33 @@ class GroupCategoryStore {
         }
         const [item] = bucket.categories.splice(idx, 1);
         bucket.categories.splice(nextIdx, 0, item);
-        this._save();
+        this._save({ updateBackup: true });
+        return bucket.categories;
+    }
+
+    reorderCategories(account, orderedIds) {
+        const bucket = this._ensureAccount(account);
+        if (!Array.isArray(orderedIds) || !orderedIds.length) {
+            return bucket.categories;
+        }
+        const byId = new Map(bucket.categories.map((c) => [c.id, c]));
+        const next = [];
+        const used = new Set();
+        for (const rawId of orderedIds) {
+            const id = String(rawId || "");
+            if (byId.has(id) && !used.has(id)) {
+                next.push(byId.get(id));
+                used.add(id);
+            }
+        }
+        for (const c of bucket.categories) {
+            if (!used.has(c.id)) {
+                next.push(c);
+                used.add(c.id);
+            }
+        }
+        bucket.categories = next;
+        this._save({ updateBackup: true });
         return bucket.categories;
     }
 
@@ -267,8 +360,206 @@ class GroupCategoryStore {
             bucket.assignments[code] = targetId;
             moved++;
         }
-        if (moved > 0) this._save();
+        if (moved > 0) this._save({ updateBackup: true });
         return { moved };
+    }
+
+    exportAccountConfig(account) {
+        const bucket = this._ensureAccount(account);
+        const validIds = new Set(bucket.categories.map((c) => c.id));
+        const cleanAssignments = {};
+        for (const [code, catId] of Object.entries(bucket.assignments)) {
+            if (/^[0-9]+$/.test(code) && validIds.has(catId)) {
+                cleanAssignments[code] = catId;
+            }
+        }
+        const groupsMeta = {};
+        for (const [code, g] of Object.entries(bucket.groups)) {
+            groupsMeta[code] = {
+                name: g.name || code,
+                remark: g.remark || "",
+                role: normalizeRole(g.role),
+            };
+        }
+        return {
+            format: EXPORT_FORMAT,
+            version: 1,
+            exportedAt: formatNowLocal(),
+            account: String(account),
+            categories: bucket.categories.map((c) => ({
+                id: c.id,
+                name: c.name,
+                collapsed: Boolean(c.collapsed),
+            })),
+            assignments: cleanAssignments,
+            groupsMeta,
+        };
+    }
+
+    importAccountConfig(account, payload, { mode = "merge" } = {}) {
+        const bucket = this._ensureAccount(account);
+        if (!payload || typeof payload !== "object") {
+            throw new Error("导入文件内容无效，必须是 JSON 对象。");
+        }
+
+        // Support both single-account export format and raw group_categories.json backup file!
+        let srcCategories = null;
+        let srcAssignments = null;
+        if (Array.isArray(payload.categories) && payload.assignments && typeof payload.assignments === "object") {
+            srcCategories = payload.categories;
+            srcAssignments = payload.assignments;
+        } else if (payload.accounts && typeof payload.accounts === "object") {
+            const accData = payload.accounts[String(account)] || Object.values(payload.accounts)[0];
+            if (accData && Array.isArray(accData.categories) && accData.assignments && typeof accData.assignments === "object") {
+                srcCategories = accData.categories;
+                srcAssignments = accData.assignments;
+            }
+        }
+
+        if (!srcCategories || !srcAssignments) {
+            throw new Error("文件格式不正确：未找到有效的 categories 和 assignments 字段。");
+        }
+
+        const cleanMode = mode === "replace" ? "replace" : "merge";
+        const idMap = new Map(); // source catId -> target catId
+
+        const allocCatId = (preferredId, existingIds) => {
+            if (preferredId === DEFAULT_CATEGORY_ID) return DEFAULT_CATEGORY_ID;
+            const m = /^cat_(\d+)$/.exec(String(preferredId || ""));
+            if (m) {
+                const n = Number(m[1]);
+                if (n >= this.data.nextCatId) this.data.nextCatId = n + 1;
+            }
+            if (preferredId && !existingIds.has(preferredId) && /^[a-zA-Z0-9_-]{1,40}$/.test(String(preferredId))) {
+                return String(preferredId);
+            }
+            let fresh = `cat_${this.data.nextCatId++}`;
+            while (existingIds.has(fresh)) fresh = `cat_${this.data.nextCatId++}`;
+            return fresh;
+        };
+
+        if (cleanMode === "replace") {
+            const nextCats = [];
+            const usedIds = new Set();
+            const usedNames = new Set();
+
+            for (const rawCat of srcCategories) {
+                const rawName = String(rawCat?.name || "").trim().slice(0, 30);
+                if (!rawName) continue;
+                const isDef = rawCat?.id === DEFAULT_CATEGORY_ID;
+                if (isDef && usedIds.has(DEFAULT_CATEGORY_ID)) continue;
+                let finalName = rawName;
+                if (usedNames.has(finalName)) {
+                    let suffix = 2;
+                    while (usedNames.has(`${rawName}_${suffix}`)) suffix++;
+                    finalName = `${rawName}_${suffix}`.slice(0, 30);
+                }
+                const assignedId = allocCatId(isDef ? DEFAULT_CATEGORY_ID : rawCat?.id, usedIds);
+                usedIds.add(assignedId);
+                usedNames.add(finalName);
+                nextCats.push({
+                    id: assignedId,
+                    name: finalName,
+                    collapsed: Boolean(rawCat?.collapsed),
+                });
+                if (rawCat?.id) idMap.set(String(rawCat.id), assignedId);
+            }
+
+            if (!usedIds.has(DEFAULT_CATEGORY_ID)) {
+                nextCats.unshift({ id: DEFAULT_CATEGORY_ID, name: DEFAULT_CATEGORY_NAME, collapsed: false });
+                usedIds.add(DEFAULT_CATEGORY_ID);
+            }
+            idMap.set(DEFAULT_CATEGORY_ID, DEFAULT_CATEGORY_ID);
+
+            const nextAssignments = {};
+            let assignedCount = 0;
+            for (const [code, srcCatId] of Object.entries(srcAssignments)) {
+                const cleanCode = String(code || "").trim();
+                if (!/^[0-9]+$/.test(cleanCode)) continue;
+                const mapped = idMap.get(String(srcCatId)) || DEFAULT_CATEGORY_ID;
+                nextAssignments[cleanCode] = usedIds.has(mapped) ? mapped : DEFAULT_CATEGORY_ID;
+                assignedCount++;
+            }
+            for (const code of Object.keys(bucket.groups)) {
+                if (!nextAssignments[code]) nextAssignments[code] = DEFAULT_CATEGORY_ID;
+            }
+
+            bucket.categories = nextCats;
+            bucket.assignments = nextAssignments;
+            this._save({ updateBackup: true });
+            return {
+                mode: cleanMode,
+                categoriesCount: bucket.categories.length,
+                assignedCount,
+            };
+        }
+
+        // Merge mode: preserve existing categories & assignments, add/map imported categories by name or default id
+        const existingIds = new Set(bucket.categories.map((c) => c.id));
+        const byName = new Map(bucket.categories.map((c) => [c.name, c]));
+        idMap.set(DEFAULT_CATEGORY_ID, DEFAULT_CATEGORY_ID);
+
+        for (const rawCat of srcCategories) {
+            const rawId = String(rawCat?.id || "");
+            const rawName = String(rawCat?.name || "").trim().slice(0, 30);
+            if (!rawName) continue;
+            if (rawId === DEFAULT_CATEGORY_ID) {
+                idMap.set(DEFAULT_CATEGORY_ID, DEFAULT_CATEGORY_ID);
+                continue;
+            }
+            const existing = byName.get(rawName);
+            if (existing) {
+                if (rawId) idMap.set(rawId, existing.id);
+                continue;
+            }
+            const newId = allocCatId(rawId, existingIds);
+            existingIds.add(newId);
+            const created = { id: newId, name: rawName, collapsed: Boolean(rawCat?.collapsed) };
+            bucket.categories.push(created);
+            byName.set(rawName, created);
+            if (rawId) idMap.set(rawId, newId);
+        }
+
+        let assignedCount = 0;
+        for (const [code, srcCatId] of Object.entries(srcAssignments)) {
+            const cleanCode = String(code || "").trim();
+            if (!/^[0-9]+$/.test(cleanCode)) continue;
+            const mapped = idMap.get(String(srcCatId));
+            if (mapped && existingIds.has(mapped)) {
+                bucket.assignments[cleanCode] = mapped;
+                assignedCount++;
+            }
+        }
+
+        this._save({ updateBackup: true });
+        return {
+            mode: cleanMode,
+            categoriesCount: bucket.categories.length,
+            assignedCount,
+        };
+    }
+
+    /**
+     * Lightweight read-only snapshot used by companion plugins (e.g. qq_broadcast).
+     */
+    getCategoriesSnapshot(account) {
+        const acc = String(account || "").trim();
+        if (!acc || !this.data.accounts[acc]) return null;
+        const bucket = this._ensureAccount(acc);
+        const roles = {};
+        for (const [code, g] of Object.entries(bucket.groups)) {
+            roles[code] = normalizeRole(g.role);
+        }
+        return {
+            account: acc,
+            categories: bucket.categories.map((c) => ({
+                id: c.id,
+                name: c.name,
+                isDefault: c.id === DEFAULT_CATEGORY_ID,
+            })),
+            assignments: { ...bucket.assignments },
+            roles,
+        };
     }
 
     getViewModel(account) {
@@ -300,6 +591,7 @@ class GroupCategoryStore {
         return {
             account: String(account),
             updatedAt: bucket.updatedAt,
+            storagePath: this.filePath,
             totalGroups,
             ownerCount,
             adminCount,
@@ -312,6 +604,7 @@ module.exports = {
     GroupCategoryStore,
     DEFAULT_CATEGORY_ID,
     DEFAULT_CATEGORY_NAME,
+    EXPORT_FORMAT,
     normalizeRole,
     sortGroupsInCategory,
 };
