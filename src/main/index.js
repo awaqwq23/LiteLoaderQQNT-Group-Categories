@@ -60,9 +60,7 @@ const bridge = new GroupNtBridge({
         }
     },
     onGroupsUpdated(account, groups) {
-        if (account && groups?.length) {
-            // Passive updates can be incremental (1-2 groups); ALWAYS merge, never overwrite!
-            store.syncGroups(account, groups, { replaceSnapshot: false });
+        if (account && groups?.length && store.mergePassiveGroups(account, groups)) {
             broadcastUpdate("groups_passive");
         }
     },

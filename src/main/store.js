@@ -181,11 +181,19 @@ class GroupCategoryStore {
      *   while historical `bucket.assignments` remain preserved on disk.
      */
     syncGroups(account, groupList, { replaceSnapshot = false } = {}) {
-        const bucket = this._ensureAccount(account);
-        if (!Array.isArray(groupList) || groupList.length === 0) {
-            return this.getViewModel(account);
-        }
+        this._syncGroups(account, groupList, replaceSnapshot);
+        return this.getViewModel(account);
+    }
 
+    mergePassiveGroups(account, groupList) {
+        return this._syncGroups(account, groupList, false);
+    }
+
+    _syncGroups(account, groupList, replaceSnapshot) {
+        const bucket = this._ensureAccount(account);
+        if (!Array.isArray(groupList) || groupList.length === 0) return false;
+
+        let changed = false;
         const validCatIds = new Set(bucket.categories.map((c) => c.id));
         const incoming = {};
         for (const raw of groupList) {
@@ -206,24 +214,27 @@ class GroupCategoryStore {
                 isTop: Boolean(raw?.isTop ?? prev?.isTop ?? false),
             };
 
+            if (Object.keys(incoming[code]).some((key) => incoming[code][key] !== prev?.[key])) {
+                changed = true;
+            }
+
             // Only assign to default if unassigned or pointing to a deleted category
             const assigned = bucket.assignments[code];
             if (!assigned || !validCatIds.has(assigned)) {
                 bucket.assignments[code] = DEFAULT_CATEGORY_ID;
+                changed = true;
             }
         }
 
         const incomingCount = Object.keys(incoming).length;
-        if (incomingCount > 0) {
-            if (replaceSnapshot) {
-                bucket.groups = incoming;
-            } else {
-                bucket.groups = { ...bucket.groups, ...incoming };
-            }
-            bucket.updatedAt = formatNowLocal();
-            this._save();
-        }
-        return this.getViewModel(account);
+        if (!incomingCount) return false;
+        if (replaceSnapshot && incomingCount !== Object.keys(bucket.groups).length) changed = true;
+        if (!changed) return false;
+
+        bucket.groups = replaceSnapshot ? incoming : { ...bucket.groups, ...incoming };
+        bucket.updatedAt = formatNowLocal();
+        this._save();
+        return true;
     }
 
     /**
